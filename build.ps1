@@ -9,6 +9,10 @@
 # generated\<exe>\, build\<exe>\obj\ -> build\<exe>.exe, assets in
 # game\extracted\<exe>\. See tools\games.json for the registry.
 #
+# The lifter and the core runtime are jvmrecomp's, vendored in
+# third_party\jvmrecomp (refresh with tools\update_jvmrecomp.py); the J2ME
+# profile is ours: runtime\, tools\j2me_profile.py, tools\runtime_baseline.json.
+#
 # Requires: Visual Studio 2022, Python 3, and SDL2 via vcpkg at $VcpkgRoot.
 param([switch]$Run, [switch]$List, [string]$Game = "", [string]$VcpkgRoot = "C:\vcpkg", [int]$Scale = 0)
 
@@ -54,7 +58,8 @@ New-Item -ItemType Directory -Force $objdir | Out-Null
 New-Item -ItemType Directory -Force $gen | Out-Null
 
 Write-Host "[1/4] Recompiling $($g.name) bytecode -> C  ($screen) ..."
-python tools\recompiler\jrecomp.py translate $jar -o $gen --screen $screen --name $g.name
+python third_party\jvmrecomp\tools\jrecomp.py translate $jar -o $gen --header doomrpg.h `
+    --profile tools\j2me_profile.py --baseline tools\runtime_baseline.json --screen $screen --name $g.name
 if ($LASTEXITCODE -ne 0) { throw "recompiler failed" }
 # Emit the savestate registry of every generated static global.
 python tools\gen_savestate.py "$gen\doomrpg.h" "$gen\savestate_registry.c"
@@ -70,12 +75,14 @@ if (-not (Test-Path $profileSrc)) {
 }
 # /MD on everything so the C objects match vcpkg's dynamic-CRT imgui.lib.
 # runtime\src\*.c is non-recursive, so profiles\ is excluded; we add the one we want.
-$compile = "`"$vcvars`" >nul 2>&1 && cl /nologo /c /O2 /Zi /MD /W3 /wd4102 /Fd`"$objdir\\`" /I runtime\include /I `"$gen`" /I `"$sdlInc`" /Fo`"$objdir\\`" `"$gen\*.c`" runtime\src\*.c `"$profileSrc`""
+# jvmrecomp's runtime\src and ours share no file names, so one obj dir holds both.
+$jvm = "third_party\jvmrecomp\runtime"
+$compile = "`"$vcvars`" >nul 2>&1 && cl /nologo /c /O2 /Zi /MD /W3 /wd4102 /Fd`"$objdir\\`" /I runtime\include /I $jvm\include /I `"$gen`" /I `"$sdlInc`" /Fo`"$objdir\\`" `"$gen\*.c`" runtime\src\*.c $jvm\src\*.c `"$profileSrc`""
 cmd /c $compile
 if ($LASTEXITCODE -ne 0) { throw "compile failed" }
 
 Write-Host "[2b/4] Compiling C++ (ImGui dev menu + backends) ..."
-$compilecpp = "`"$vcvars`" >nul 2>&1 && cl /nologo /c /O2 /Zi /MD /EHsc /W3 /Fd`"$objdir\\`" /I runtime\include /I `"$gen`" /I `"$imguiInc`" /I `"$beInc`" /I `"$sdlInc`" /Fo`"$objdir\\`" runtime\src\devgui.cpp $beInc\*.cpp"
+$compilecpp = "`"$vcvars`" >nul 2>&1 && cl /nologo /c /O2 /Zi /MD /EHsc /W3 /Fd`"$objdir\\`" /I runtime\include /I $jvm\include /I `"$gen`" /I `"$imguiInc`" /I `"$beInc`" /I `"$sdlInc`" /Fo`"$objdir\\`" runtime\src\devgui.cpp $beInc\*.cpp"
 cmd /c $compilecpp
 if ($LASTEXITCODE -ne 0) { throw "C++ compile failed" }
 

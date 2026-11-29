@@ -1,12 +1,19 @@
 """
-classfile.py -- a complete JVM .class file parser (JVMS Ch. 4).
+classfile.py -- a JVM .class file parser (JVMS Ch. 4), class versions 45 to 69
+(Java 1.1 to Java 25).
 
-Doom RPG's classes are compiled for CLDC-1.0 / MIDP-2.0, which means an ancient
-class file version (typically major 46/47/48) using only the classic constant
-pool tags -- no invokedynamic, no method handles, no constant-dynamic. We still
-parse the full classic format so the recompiler has everything it needs:
-constant pool, fields, methods, and the Code attribute (bytecode + exception
-table) for every method.
+Besides the constant pool (every tag, incl. MethodHandle, MethodType, Dynamic,
+InvokeDynamic, Module, Package), fields, methods and the Code attribute, it
+decodes the attributes the lifter needs for modern class files:
+
+  class   BootstrapMethods, NestHost, NestMembers, Record, PermittedSubclasses,
+          InnerClasses, EnclosingMethod, Signature, SourceFile
+  method  Exceptions, Signature; Code: StackMapTable (expanded to full frames
+          at absolute offsets), LineNumberTable
+  field   ConstantValue, Signature
+
+Other attributes (annotations, Module, debug tables) are kept raw in
+`attributes`.
 
 A key wrinkle for obfuscated J2ME jars: fields and methods are routinely
 overloaded by *descriptor* under a single name (six fields all named "a" with
@@ -64,6 +71,14 @@ ACC_STRICT = 0x0800
 ACC_SYNTHETIC = 0x1000
 ACC_ANNOTATION = 0x2000
 ACC_ENUM = 0x4000
+
+MIN_MAJOR = 45      # Java 1.1
+MAX_MAJOR = 69      # Java 25
+
+# MethodHandle reference kinds (JVMS Table 5.4.3.5-A)
+REF_getField, REF_getStatic, REF_putField, REF_putStatic = 1, 2, 3, 4
+REF_invokeVirtual, REF_invokeStatic, REF_invokeSpecial = 5, 6, 7
+REF_newInvokeSpecial, REF_invokeInterface = 8, 9
 
 
 class ClassFormatError(Exception):
@@ -205,7 +220,47 @@ class ConstantPool:
             return ("String", self.utf8(e.string_index))
         if e.tag == CONSTANT_Class:
             return ("Class", self.utf8(e.name_index))
+        if e.tag == CONSTANT_MethodType:
+            return ("MethodType", self.utf8(e.string_index))
+        if e.tag == CONSTANT_MethodHandle:
+            return ("MethodHandle", self.method_handle(i))
+        if e.tag == CONSTANT_Dynamic:
+            return ("Dynamic", self.dynamic(i))
         raise ClassFormatError("cp[%d] not a loadable constant (tag %d)" % (i, e.tag))
+
+    def method_handle(self, i: int) -> "MethodHandleInfo":
+        e = self.get(i)
+        if e.tag != CONSTANT_MethodHandle:
+            raise ClassFormatError("cp[%d] expected MethodHandle, got tag %d" % (i, e.tag))
+        ref = self.get(e.reference_index)
+        owner, name, desc = self.ref(e.reference_index)
+        return MethodHandleInfo(e.reference_kind, owner, name, desc,
+                                ref.tag == CONSTANT_InterfaceMethodref)
+
+    def invoke_dynamic(self, i: int) -> tuple[int, str, str]:
+        """(bootstrap_method_index, name, descriptor) of an InvokeDynamic."""
+        e = self.get(i)
+        if e.tag != CONSTANT_InvokeDynamic:
+            raise ClassFormatError("cp[%d] expected InvokeDynamic, got tag %d" % (i, e.tag))
+        name, desc = self.name_and_type(e.name_and_type_index)
+        return e.class_index, name, desc
+
+    def dynamic(self, i: int) -> tuple[int, str, str]:
+        """(bootstrap_method_index, name, field descriptor) of a Dynamic (condy)."""
+        e = self.get(i)
+        if e.tag != CONSTANT_Dynamic:
+            raise ClassFormatError("cp[%d] expected Dynamic, got tag %d" % (i, e.tag))
+        name, desc = self.name_and_type(e.name_and_type_index)
+        return e.class_index, name, desc
+
+
+@dataclass(frozen=True)
+class MethodHandleInfo:
+    kind: int               # REF_*
+    owner: str
+    name: str
+    desc: str
+    is_interface: bool      # the reference is an InterfaceMethodref
 
 
 def _parse_constant_pool(r: _Reader) -> ConstantPool:
@@ -305,6 +360,21 @@ class ExceptionTableEntry:
     catch_type: int          # cp index of a CONSTANT_Class, or 0 for "any" (finally)
 
 
+# Verification types (JVMS 4.10.1.2), as tuples: ("top",) ("int",) ("float",)
+# ("double",) ("long",) ("null",) ("uninit_this",) ("obj", "<internal name>")
+# ("uninit", <offset of the new>).  long/double take one entry here (as in
+# the StackMapTable encoding), not two.
+_VT_SIMPLE = {0: ("top",), 1: ("int",), 2: ("float",), 3: ("double",),
+              4: ("long",), 5: ("null",), 6: ("uninit_this",)}
+
+
+@dataclass
+class Frame:
+    offset: int             # absolute bytecode offset
+    locals: list
+    stack: list
+
+
 @dataclass
 class CodeAttribute:
     max_stack: int
@@ -312,6 +382,29 @@ class CodeAttribute:
     code: bytes
     exception_table: list[ExceptionTableEntry]
     attributes: list[Attribute]
+    stack_map: Optional[list] = None            # list[Frame]; None = no StackMapTable
+    line_numbers: list = field(default_factory=list)   # (pc, line)
+
+
+@dataclass
+class BootstrapMethod:
+    method_ref: int         # cp index of a MethodHandle
+    args: list              # cp indices of loadable constants
+
+
+@dataclass
+class InnerClass:
+    inner: Optional[str]
+    outer: Optional[str]
+    name: Optional[str]
+    access_flags: int
+
+
+@dataclass
+class RecordComponent:
+    name: str
+    descriptor: str
+    signature: Optional[str] = None
 
 
 @dataclass
@@ -322,6 +415,9 @@ class Member:
     descriptor: str
     attributes: list[Attribute]
     code: Optional[CodeAttribute] = None      # methods only
+    signature: Optional[str] = None
+    exceptions: list = field(default_factory=list)   # methods: throws clause
+    constant_value: Optional[int] = None      # fields: cp index of ConstantValue
 
     @property
     def is_static(self) -> bool:
@@ -349,10 +445,22 @@ class ClassFile:
     methods: list[Member]
     attributes: list[Attribute]
     source_name: Optional[str] = None
+    signature: Optional[str] = None
+    bootstrap_methods: list = field(default_factory=list)     # BootstrapMethod
+    nest_host: Optional[str] = None
+    nest_members: list = field(default_factory=list)
+    record: Optional[list] = None             # RecordComponent; None = not a record
+    permitted_subclasses: list = field(default_factory=list)  # sealed
+    inner_classes: list = field(default_factory=list)         # InnerClass
+    enclosing_method: Optional[tuple] = None  # (class, name|None, desc|None)
 
     @property
     def is_interface(self) -> bool:
         return bool(self.access_flags & ACC_INTERFACE)
+
+    @property
+    def is_sealed(self) -> bool:
+        return bool(self.permitted_subclasses)
 
 
 def _parse_attributes(r: _Reader, cp: ConstantPool) -> list[Attribute]:
@@ -366,7 +474,7 @@ def _parse_attributes(r: _Reader, cp: ConstantPool) -> list[Attribute]:
     return out
 
 
-def _parse_code_attribute(data: bytes, cp: ConstantPool) -> CodeAttribute:
+def _parse_code_attribute(data: bytes, cp: ConstantPool, initial_locals=()) -> CodeAttribute:
     r = _Reader(data)
     max_stack = r.u2()
     max_locals = r.u2()
@@ -379,10 +487,101 @@ def _parse_code_attribute(data: bytes, cp: ConstantPool) -> CodeAttribute:
             start_pc=r.u2(), end_pc=r.u2(),
             handler_pc=r.u2(), catch_type=r.u2()))
     attrs = _parse_attributes(r, cp)
-    return CodeAttribute(max_stack, max_locals, code, exc, attrs)
+    ca = CodeAttribute(max_stack, max_locals, code, exc, attrs)
+    for a in attrs:
+        if a.name == "StackMapTable":
+            ca.stack_map = _parse_stack_map(a.data, cp, initial_locals)
+        elif a.name == "LineNumberTable":
+            ar = _Reader(a.data)
+            ca.line_numbers.extend((ar.u2(), ar.u2()) for _ in range(ar.u2()))
+    return ca
 
 
-def _parse_members(r: _Reader, cp: ConstantPool, *, is_method: bool) -> list[Member]:
+def _vtype(r: _Reader, cp: ConstantPool) -> tuple:
+    t = r.u1()
+    if t in _VT_SIMPLE:
+        return _VT_SIMPLE[t]
+    if t == 7:
+        return ("obj", cp.class_name(r.u2()))
+    if t == 8:
+        return ("uninit", r.u2())
+    raise ClassFormatError("bad verification type tag %d" % t)
+
+
+def _parse_stack_map(data: bytes, cp: ConstantPool, initial_locals) -> list:
+    """Expand a StackMapTable (JVMS 4.7.4) into full frames at absolute
+    offsets. `initial_locals` is the implicit frame from the descriptor."""
+    r = _Reader(data)
+    frames = []
+    locals_ = list(initial_locals)
+    off = -1
+    for _ in range(r.u2()):
+        ft = r.u1()
+        if ft <= 63:                                    # same_frame
+            delta, stack = ft, []
+        elif ft <= 127:                                 # same_locals_1_stack_item
+            delta, stack = ft - 64, [_vtype(r, cp)]
+        elif ft < 247:
+            raise ClassFormatError("reserved stack-map frame type %d" % ft)
+        elif ft == 247:                                 # ..._extended
+            delta = r.u2(); stack = [_vtype(r, cp)]
+        elif ft <= 250:                                 # chop_frame
+            delta = r.u2(); stack = []
+            k = 251 - ft
+            if k > len(locals_):
+                raise ClassFormatError("chop_frame below the method's locals")
+            locals_ = locals_[:len(locals_) - k]
+        elif ft == 251:                                 # same_frame_extended
+            delta = r.u2(); stack = []
+        elif ft <= 254:                                 # append_frame
+            delta = r.u2(); stack = []
+            locals_ = locals_ + [_vtype(r, cp) for _ in range(ft - 251)]
+        else:                                           # full_frame
+            delta = r.u2()
+            locals_ = [_vtype(r, cp) for _ in range(r.u2())]
+            stack = [_vtype(r, cp) for _ in range(r.u2())]
+        off = off + delta + 1
+        frames.append(Frame(off, list(locals_), stack))
+    if r.pos != len(data):
+        raise ClassFormatError("StackMapTable: %d trailing bytes" % (len(data) - r.pos))
+    return frames
+
+
+def _initial_locals(this_class: str, name: str, desc: str, access: int) -> list:
+    """The implicit first frame (JVMS 4.10.1.6), long/double one entry each."""
+    out = []
+    if not access & ACC_STATIC:
+        out.append(("uninit_this",) if name == "<init>" and this_class != "java/lang/Object"
+                   else ("obj", this_class))
+    params, _ret = parse_method_descriptor(desc)
+    for p in params:
+        c = p[0]
+        if c == "[":
+            out.append(("obj", p))
+        elif c == "L":
+            out.append(("obj", p[1:-1]))
+        elif c in "ZBCSI":
+            out.append(("int",))
+        elif c == "F":
+            out.append(("float",))
+        elif c == "J":
+            out.append(("long",))
+        else:
+            out.append(("double",))
+    return out
+
+
+def _u2(data: bytes, pos: int = 0) -> int:
+    return struct.unpack_from(">H", data, pos)[0]
+
+
+def _u2_list(data: bytes) -> list:
+    n = _u2(data)
+    return [_u2(data, 2 + 2 * k) for k in range(n)]
+
+
+def _parse_members(r: _Reader, cp: ConstantPool, this_class: str, *,
+                   is_method: bool) -> list:
     count = r.u2()
     out = []
     for _ in range(count):
@@ -391,13 +590,65 @@ def _parse_members(r: _Reader, cp: ConstantPool, *, is_method: bool) -> list[Mem
         desc = cp.utf8(r.u2())
         attrs = _parse_attributes(r, cp)
         m = Member(access_flags=access, name=name, descriptor=desc, attributes=attrs)
-        if is_method:
-            for a in attrs:
-                if a.name == "Code":
-                    m.code = _parse_code_attribute(a.data, cp)
-                    break
+        for a in attrs:
+            if a.name == "Signature":
+                m.signature = cp.utf8(_u2(a.data))
+            elif is_method and a.name == "Code":
+                m.code = _parse_code_attribute(
+                    a.data, cp, _initial_locals(this_class, name, desc, access))
+            elif is_method and a.name == "Exceptions":
+                m.exceptions = [cp.class_name(k) for k in _u2_list(a.data)]
+            elif not is_method and a.name == "ConstantValue":
+                m.constant_value = _u2(a.data)
         out.append(m)
     return out
+
+
+def _opt_class(cp: ConstantPool, i: int) -> Optional[str]:
+    return cp.class_name(i) if i else None
+
+
+def _decode_class_attributes(cf) -> None:
+    cp = cf.constant_pool
+    for a in cf.attributes:
+        n, d = a.name, a.data
+        if n == "SourceFile":
+            cf.source_name = cp.utf8(_u2(d))
+        elif n == "Signature":
+            cf.signature = cp.utf8(_u2(d))
+        elif n == "BootstrapMethods":
+            r = _Reader(d)
+            for _ in range(r.u2()):
+                ref = r.u2()
+                cf.bootstrap_methods.append(
+                    BootstrapMethod(ref, [r.u2() for _ in range(r.u2())]))
+        elif n == "NestHost":
+            cf.nest_host = cp.class_name(_u2(d))
+        elif n == "NestMembers":
+            cf.nest_members = [cp.class_name(k) for k in _u2_list(d)]
+        elif n == "PermittedSubclasses":
+            cf.permitted_subclasses = [cp.class_name(k) for k in _u2_list(d)]
+        elif n == "InnerClasses":
+            r = _Reader(d)
+            for _ in range(r.u2()):
+                inner, outer, nm, acc = r.u2(), r.u2(), r.u2(), r.u2()
+                cf.inner_classes.append(InnerClass(
+                    _opt_class(cp, inner), _opt_class(cp, outer),
+                    cp.utf8(nm) if nm else None, acc))
+        elif n == "EnclosingMethod":
+            cls_i, nat = _u2(d), _u2(d, 2)
+            mname, mdesc = cp.name_and_type(nat) if nat else (None, None)
+            cf.enclosing_method = (cp.class_name(cls_i), mname, mdesc)
+        elif n == "Record":
+            r = _Reader(d)
+            comps = []
+            for _ in range(r.u2()):
+                rc = RecordComponent(cp.utf8(r.u2()), cp.utf8(r.u2()))
+                for ra in _parse_attributes(r, cp):
+                    if ra.name == "Signature":
+                        rc.signature = cp.utf8(_u2(ra.data))
+                comps.append(rc)
+            cf.record = comps
 
 
 def parse(buf: bytes) -> ClassFile:
@@ -408,6 +659,9 @@ def parse(buf: bytes) -> ClassFile:
         raise ClassFormatError("bad magic 0x%08X (not a .class file)" % magic)
     minor = r.u2()
     major = r.u2()
+    if not MIN_MAJOR <= major <= MAX_MAJOR:
+        raise ClassFormatError("class file version %d.%d is outside %d..%d"
+                               % (major, minor, MIN_MAJOR, MAX_MAJOR))
     cp = _parse_constant_pool(r)
     access = r.u2()
     this_class = cp.class_name(r.u2())
@@ -415,21 +669,19 @@ def parse(buf: bytes) -> ClassFile:
     super_class = cp.class_name(super_idx) if super_idx != 0 else None
     n_ifaces = r.u2()
     interfaces = [cp.class_name(r.u2()) for _ in range(n_ifaces)]
-    fields = _parse_members(r, cp, is_method=False)
-    methods = _parse_members(r, cp, is_method=True)
+    fields = _parse_members(r, cp, this_class, is_method=False)
+    methods = _parse_members(r, cp, this_class, is_method=True)
     attrs = _parse_attributes(r, cp)
+    if r.pos != len(buf):
+        raise ClassFormatError("%d trailing bytes after the class file" % (len(buf) - r.pos))
 
-    source = None
-    for a in attrs:
-        if a.name == "SourceFile":
-            source = cp.utf8(struct.unpack_from(">H", a.data, 0)[0])
-            break
-
-    return ClassFile(
+    cf = ClassFile(
         minor_version=minor, major_version=major, constant_pool=cp,
         access_flags=access, this_class=this_class, super_class=super_class,
         interfaces=interfaces, fields=fields, methods=methods,
-        attributes=attrs, source_name=source)
+        attributes=attrs)
+    _decode_class_attributes(cf)
+    return cf
 
 
 def parse_file(path: str) -> ClassFile:

@@ -1,11 +1,12 @@
 /*
- * j2me_objects.h -- runtime base-class object layouts.
+ * j2me_objects.h -- the J2ME profile's base-class object layouts.
  *
- * Game classes extend exactly two runtime classes (besides Object): the MIDlet
- * `DoomRPG` and the GameCanvas `k`. Their generated instance fields begin right
- * after the corresponding base object struct, so the recompiler needs each
- * base's size as a compile-time constant -- provided here as J2ME_BASE_* macros
- * keyed by the mangled class name.
+ * Game classes extend a few J2ME runtime classes (the MIDlet, Canvas,
+ * GameCanvas). Their generated instance fields begin right after the base
+ * object struct, so the lifter needs each base's size as a compile-time
+ * constant: the J_BASE_* macros below, keyed by the mangled class name. The
+ * lifter's --profile hook (tools/j2me_profile.py) includes this header in
+ * the generated doomrpg.h, after jvmrecomp's jvm/jvm.h.
  *
  * The runtime owns everything inside these structs; generated code never reads
  * or writes base-class fields directly (it only calls base methods), so the
@@ -16,8 +17,7 @@
 
 #include <stdint.h>
 
-/* forward: jobject is defined in jvm.h, which includes us last */
-struct jobject;
+#include "jvm/jvm.h"
 
 /* javax.microedition.midlet.MIDlet */
 typedef struct MIDletObj {
@@ -62,13 +62,13 @@ typedef struct DirectGraphicsObj {
     struct jobject *graphics;    /* the wrapped Graphics object */
 } DirectGraphicsObj;
 
-#define J2ME_BASE_javax_microedition_midlet_MIDlet \
+#define J_BASE_javax_microedition_midlet_MIDlet \
     ((uint32_t)sizeof(MIDletObj))
-#define J2ME_BASE_javax_microedition_lcdui_Displayable \
+#define J_BASE_javax_microedition_lcdui_Displayable \
     ((uint32_t)sizeof(DisplayableObj))
-#define J2ME_BASE_javax_microedition_lcdui_Canvas \
+#define J_BASE_javax_microedition_lcdui_Canvas \
     ((uint32_t)sizeof(CanvasObj))
-#define J2ME_BASE_javax_microedition_lcdui_game_GameCanvas \
+#define J_BASE_javax_microedition_lcdui_game_GameCanvas \
     ((uint32_t)sizeof(GameCanvasObj))
 
 #endif /* DOOMRPG_J2ME_OBJECTS_H */

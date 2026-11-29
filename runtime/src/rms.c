@@ -132,7 +132,7 @@ jref m_javax_microedition_rms_RecordStore__enumerateRecords__Ljavax_microedition
         jref this_, jref filter, jref comparator, jint keepUpdated) {
     (void)filter; (void)comparator; (void)keepUpdated;
     RecordStoreObj *s = (RecordStoreObj *)this_;
-    EnumObj *e = (EnumObj *)j_new(&CLASS_javax_microedition_rms_RecordEnumeration);
+    RecordEnumObj *e = (RecordEnumObj *)j_new(&CLASS_javax_microedition_rms_RecordEnumeration);
     e->n = s->num; e->pos = 0;
     e->ids = (int *)j_alloc((size_t)(s->num > 0 ? s->num : 1) * sizeof(int));
     for (int i = 0; i < s->num; i++) e->ids[i] = s->recs[i].id;
@@ -140,7 +140,7 @@ jref m_javax_microedition_rms_RecordStore__enumerateRecords__Ljavax_microedition
 }
 
 jint m_javax_microedition_rms_RecordEnumeration__nextRecordId____I(jref this_) {
-    EnumObj *e = (EnumObj *)this_;
+    RecordEnumObj *e = (RecordEnumObj *)this_;
     if (e->pos >= e->n) { j_throw_class(&CLASS_java_io_IOException, "NoSuchElement"); return 0; }
     return e->ids[e->pos++];
 }

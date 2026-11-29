@@ -190,12 +190,18 @@ build\DoomRPG.exe
 ```
 
 `build.ps1` looks the game up in `tools\games.json`, extracts the JAR, runs the
-recompiler (`tools\recompiler\jrecomp.py`) into `generated\<game>\`, generates the
-save-state registry, compiles the generated C + the shared handwritten runtime
-with MSVC, and links a standalone `build\<game>.exe`. The recompiler also keeps a
-`runtime_baseline.json` (the union of every game's runtime references) so the
-shared runtime always sees the full API surface — regenerate it with
-`jrecomp baseline <jars...>` if you extend the runtime.
+recompiler into `generated\<game>\`, generates the save-state registry, compiles
+the generated C + the runtime with MSVC, and links a standalone `build\<game>.exe`.
+
+The recompiler and the core Java runtime (object model, exceptions, strings,
+java.lang) are [jvmrecomp](https://github.com/sp00nznet/jvmrecomp)'s, vendored at
+a pinned commit in `third_party\jvmrecomp` (`PIN` names it; refresh with
+`python tools\update_jvmrecomp.py <jvmrecomp checkout>`). This repository keeps
+the J2ME profile: `runtime\` (lcdui, media, rms, java.io, the SDL host, the dev
+menu), `tools\j2me_profile.py` (the per-game entry shim) and
+`tools\runtime_baseline.json` (the union of every game's runtime references, so
+the profile always sees the full API surface; regenerate it with
+`third_party\jvmrecomp\tools\jrecomp.py baseline -o tools\runtime_baseline.json <jars...>`).
 
 ## Standing on the shoulders of giants
 

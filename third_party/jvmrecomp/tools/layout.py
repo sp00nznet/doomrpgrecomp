@@ -9,9 +9,9 @@ translator needs to emit correct C:
   * method C function names + computational signatures
   * per-class method table + jclass metadata for runtime dispatch
 
-Assumes (verified for Doom RPG) that game classes never extend each other --
-every super is a runtime class (Object / MIDlet / GameCanvas). That keeps field
-offsets to a single base term.
+A class's fields start at J_BASE_<superclass>: the generated header defines
+it for lifted classes (that class's full instance size), the runtime's jvm.h
+or a profile's header for runtime classes.
 """
 
 from __future__ import annotations
@@ -135,6 +135,18 @@ class ClassLayout:
     def has_clinit(self) -> bool:
         return any(m.is_clinit for m in self.methods)
 
+    @property
+    def is_interface(self) -> bool:
+        return self.cf.is_interface
+
+    @property
+    def simple_name(self) -> str:
+        """Class.getSimpleName(): the InnerClasses name, else the last segment."""
+        for ic in self.cf.inner_classes:
+            if ic.inner == self.name and ic.name:
+                return ic.name
+        return self.name.rsplit("/", 1)[-1]
+
 
 def _align(off: int, a: int) -> int:
     return (off + a - 1) & ~(a - 1)
@@ -153,7 +165,7 @@ class Program:
 
     def add(self, cf: classfile.ClassFile) -> ClassLayout:
         sup = cf.super_class
-        base_macro = "J2ME_BASE_" + mangle.cls(sup) if sup else "0"
+        base_macro = "J_BASE_" + mangle.cls(sup) if sup else "0"
         cl = ClassLayout(cf=cf, name=cf.this_class, super_internal=sup,
                          base_macro=base_macro)
 
@@ -196,19 +208,81 @@ class Program:
 
     # -- symbol resolution used by the translator --------------------------
     def resolve_instance_field(self, owner: str, name: str, desc: str) -> FieldLayout:
-        cl = self.classes.get(owner)
-        if cl is not None:
-            fl = cl.own_field_index.get((name, desc))
+        """The field the reference names: declared in owner or a lifted
+        superclass (javac names the static type, not the declaring class)."""
+        c = owner
+        while c in self.classes:
+            fl = self.classes[c].own_field_index.get((name, desc))
             if fl is not None:
                 return fl
-        # Not an own field (or owner is a runtime class). Game code is not
-        # expected to touch runtime base fields; surface it loudly if it does.
+            c = self.classes[c].super_internal
+        # Lifted code is not expected to touch runtime base fields; surface it
+        # loudly if it does.
         raise KeyError("instance field %s.%s:%s not found in recompiled classes"
                        % (owner, name, desc))
 
+    def static_owner(self, owner: str, name: str, desc: str) -> str:
+        """The class declaring a static field: owner, a lifted superclass or a
+        lifted superinterface (JVMS 5.4.3.2); owner itself if not found."""
+        seen = set()
+        work = [owner]
+        while work:
+            c = work.pop(0)
+            if c in seen or c not in self.classes:
+                continue
+            seen.add(c)
+            cl = self.classes[c]
+            if any(f.name == name and f.desc == desc for f in cl.static_fields):
+                return c
+            work.extend(cl.cf.interfaces)
+            if cl.super_internal:
+                work.append(cl.super_internal)
+        return owner
+
     def static_field_member(self, owner: str, name: str, desc: str) -> tuple[str, bool]:
         """Return (c_global_name, is_own). External statics get an extern decl."""
-        return (mangle.static_field(owner, name, desc), self.is_own(owner))
+        o = self.static_owner(owner, name, desc)
+        return (mangle.static_field(o, name, desc), self.is_own(o))
+
+    def resolve_method(self, owner: str, name: str, desc: str):
+        """Lifted method a call names, searching owner's lifted superclasses
+        (not interfaces); None if the chain leaves the lifted classes first."""
+        c = owner
+        while c in self.classes:
+            m = self.method_layout(c, name, desc)
+            if m is not None:
+                return m
+            c = self.classes[c].super_internal
+        return None
+
+    def interface_closure(self, iface: str) -> list[str]:
+        """iface and its lifted superinterfaces, depth-first, no repeats."""
+        out, work = [], [iface]
+        while work:
+            c = work.pop(0)
+            if c in out or c not in self.classes:
+                continue
+            out.append(c)
+            work.extend(self.classes[c].cf.interfaces)
+        return out
+
+    def imethods(self, iface: str) -> list[tuple[str, str]]:
+        """The itable layout of a lifted interface: every public instance
+        method of it and its lifted superinterfaces, in a fixed order."""
+        cached = getattr(self, "_imethods", None)
+        if cached is None:
+            cached = self._imethods = {}
+        if iface not in cached:
+            seen, out = set(), []
+            for c in self.interface_closure(iface):
+                for m in self.classes[c].methods:
+                    key = (m.name, m.desc)
+                    if m.is_static or m.name.startswith("<") or                             m.access & classfile.ACC_PRIVATE or key in seen:
+                        continue
+                    seen.add(key)
+                    out.append(key)
+            cached[iface] = out
+        return cached[iface]
 
     def method_layout(self, owner: str, name: str, desc: str) -> MethodLayout | None:
         cl = self.classes.get(owner)
@@ -220,11 +294,32 @@ class Program:
         return None
 
 
-def load_program(jar_path: str) -> Program:
+def load_program(*inputs: str) -> Program:
+    """Every class of the given jars and directories of .class files (a closed
+    world). Multi-release overlays (META-INF/versions/N) replace the base
+    class of the same name."""
+    import os
     import zipfile
+    found: dict[str, bytes] = {}
+    for path in inputs:
+        if os.path.isdir(path):
+            for root, _dirs, files in os.walk(path):
+                for f in sorted(files):
+                    if f.endswith(".class") and f != "module-info.class":
+                        with open(os.path.join(root, f), "rb") as fh:
+                            data = fh.read()
+                        found[classfile.parse(data).this_class] = data
+            continue
+        with zipfile.ZipFile(path) as z:
+            names = sorted(n for n in z.namelist()
+                           if n.endswith(".class") and not n.endswith("module-info.class"))
+            base = [n for n in names if not n.startswith("META-INF/")]
+            overlays = sorted((n for n in names if n.startswith("META-INF/versions/")),
+                              key=lambda n: int(n.split("/")[2]))
+            for n in base + overlays:
+                data = z.read(n)
+                found[classfile.parse(data).this_class] = data
     prog = Program()
-    with zipfile.ZipFile(jar_path) as z:
-        for n in sorted(z.namelist()):
-            if n.endswith(".class"):
-                prog.add(classfile.parse(z.read(n)))
+    for name in sorted(found):
+        prog.add(classfile.parse(found[name]))
     return prog

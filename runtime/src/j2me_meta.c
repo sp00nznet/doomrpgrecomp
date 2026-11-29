@@ -1,25 +1,19 @@
 /*
- * class_meta.c -- the jclass metadata + virtual-method tables for every runtime
- * class the game touches, plus array-class singletons and the two runtime
- * statics (System.out, AlertType.ERROR). Tables list only the methods reached
- * by invokevirtual/invokeinterface (j_vfind); static/<init> calls bind directly.
- *
- * Exception classes carry a real super chain so the translator's catch dispatch
- * (which uses j_instanceof against the catch type) matches Java semantics.
+ * j2me_meta.c -- jclass metadata and method tables for the J2ME profile's
+ * runtime classes (java.io streams, lcdui, media, rms, midlet, Nokia UI) and
+ * the J2ME exceptions, plus the AlertType.ERROR static. Tables list only the
+ * methods reached by invokevirtual/invokeinterface (j_vfind); static/<init>
+ * calls bind directly. java.lang and the array classes are jvmrecomp's
+ * (third_party/jvmrecomp/runtime/src/class_meta.c).
  */
 #include "j2me/runtime.h"
 #include "doomrpg.h"
 
-/* Object.equals/toString are referenced here but not declared in doomrpg.h */
-jint m_java_lang_Object__equals__Ljava_lang_Object__Z(jref, jref);
-jref m_java_lang_Object__toString____Ljava_lang_String(jref);
 
 /* Runtime methods registered below whose exact mangled name may not appear in a
  * given game's generated header (the header only declares what THAT game calls,
  * and some are reached only via these vtables). Declared here so the tables
  * compile for every game. Signatures match the recompiler's mangling. */
-void m_java_lang_Thread__setPriority__I__V(jref, jint);
-void m_java_lang_Thread__join____V(jref);
 void m_javax_microedition_media_Player__stop____V(jref);
 void m_javax_microedition_media_Player__prefetch____V(jref);
 void m_javax_microedition_media_Player__deallocate____V(jref);
@@ -48,15 +42,7 @@ void m_java_io_ByteArrayOutputStream__close____V(jref);
 void m_java_io_DataOutputStream__write__I__V(jref, jint);
 void m_java_io_DataOutputStream__write__aBII__V(jref, jref, jint, jint);
 void m_java_io_DataOutputStream__close____V(jref);
-jint m_java_lang_Integer__intValue____I(jref);
-void m_java_lang_Throwable__printStackTrace____V(jref);
-jref m_java_lang_String__toLowerCase____Ljava_lang_String(jref);
-jref m_java_lang_String__toUpperCase____Ljava_lang_String(jref);
-jref m_java_lang_String__trim____Ljava_lang_String(jref);
 jint m_javax_microedition_midlet_MIDlet__platformRequest__Ljava_lang_String__Z(jref, jref);
-void m_java_lang_Object__wait____V(jref);
-void m_java_lang_Object__notifyAll____V(jref);
-void m_java_io_PrintStream__print__Ljava_lang_String__V(jref, jref);
 /* Font + Graphics text (font.c) */
 jint m_javax_microedition_lcdui_Font__getHeight____I(jref);
 jint m_javax_microedition_lcdui_Font__getBaselinePosition____I(jref);
@@ -70,114 +56,12 @@ void m_javax_microedition_lcdui_Graphics__drawSubstring__Ljava_lang_StringIIIII_
 #define M(n, d, f) { n, d, (void *)&f }
 #define CLASS(sym, nm, sup, sz, tbl) \
     const jclass sym = { nm, sup, (uint32_t)(sz), tbl, \
-        (uint32_t)(sizeof(tbl) / sizeof((tbl)[0])), 0, 0, 0, 0 }
+        (uint32_t)(sizeof(tbl) / sizeof((tbl)[0])), 0, 0, 0, 0, 0, 0 }
 #define CLASS0(sym, nm, sup, sz) \
-    const jclass sym = { nm, sup, (uint32_t)(sz), 0, 0, 0, 0, 0, 0 }
+    const jclass sym = { nm, sup, (uint32_t)(sz), 0, 0, 0, 0, 0, 0, 0, 0 }
 
-/* ===== java.lang.Object ==================================================== */
-static const jmethod T_Object[] = {
-    M("getClass", "()Ljava/lang/Class;", m_java_lang_Object__getClass____Ljava_lang_Class),
-    M("equals", "(Ljava/lang/Object;)Z", m_java_lang_Object__equals__Ljava_lang_Object__Z),
-    M("toString", "()Ljava/lang/String;", m_java_lang_Object__toString____Ljava_lang_String),
-    M("wait", "()V", m_java_lang_Object__wait____V),
-    M("notifyAll", "()V", m_java_lang_Object__notifyAll____V),
-};
-CLASS(CLASS_java_lang_Object, "java/lang/Object", 0, sizeof(jobject), T_Object);
-
-/* ===== java.lang.Class ===================================================== */
-static const jmethod T_Class[] = {
-    M("getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;",
-      m_java_lang_Class__getResourceAsStream__Ljava_lang_String__Ljava_io_InputStream),
-};
-CLASS(CLASS_java_lang_Class, "java/lang/Class", &CLASS_java_lang_Object, sizeof(ClassObj), T_Class);
-
-/* ===== java.lang.String ==================================================== */
-static const jmethod T_String[] = {
-    M("charAt", "(I)C", m_java_lang_String__charAt__I__C),
-    M("length", "()I", m_java_lang_String__length____I),
-    M("equals", "(Ljava/lang/Object;)Z", m_java_lang_String__equals__Ljava_lang_Object__Z),
-    M("compareTo", "(Ljava/lang/String;)I", m_java_lang_String__compareTo__Ljava_lang_String__I),
-    M("indexOf", "(I)I", m_java_lang_String__indexOf__I__I),
-    M("indexOf", "(II)I", m_java_lang_String__indexOf__II__I),
-    M("lastIndexOf", "(I)I", m_java_lang_String__lastIndexOf__I__I),
-    M("startsWith", "(Ljava/lang/String;)Z", m_java_lang_String__startsWith__Ljava_lang_String__Z),
-    M("substring", "(I)Ljava/lang/String;", m_java_lang_String__substring__I__Ljava_lang_String),
-    M("substring", "(II)Ljava/lang/String;", m_java_lang_String__substring__II__Ljava_lang_String),
-    M("replace", "(CC)Ljava/lang/String;", m_java_lang_String__replace__CC__Ljava_lang_String),
-    M("toLowerCase", "()Ljava/lang/String;", m_java_lang_String__toLowerCase____Ljava_lang_String),
-    M("toUpperCase", "()Ljava/lang/String;", m_java_lang_String__toUpperCase____Ljava_lang_String),
-    M("trim", "()Ljava/lang/String;", m_java_lang_String__trim____Ljava_lang_String),
-};
-CLASS(CLASS_java_lang_String, "java/lang/String", &CLASS_java_lang_Object, sizeof(StringObj), T_String);
-
-/* ===== java.lang.StringBuffer ============================================== */
-static const jmethod T_StringBuffer[] = {
-    M("append", "(Ljava/lang/String;)Ljava/lang/StringBuffer;", m_java_lang_StringBuffer__append__Ljava_lang_String__Ljava_lang_StringBuffer),
-    M("append", "(Ljava/lang/Object;)Ljava/lang/StringBuffer;", m_java_lang_StringBuffer__append__Ljava_lang_Object__Ljava_lang_StringBuffer),
-    M("append", "(C)Ljava/lang/StringBuffer;", m_java_lang_StringBuffer__append__C__Ljava_lang_StringBuffer),
-    M("append", "(I)Ljava/lang/StringBuffer;", m_java_lang_StringBuffer__append__I__Ljava_lang_StringBuffer),
-    M("append", "(J)Ljava/lang/StringBuffer;", m_java_lang_StringBuffer__append__J__Ljava_lang_StringBuffer),
-    M("append", "([C)Ljava/lang/StringBuffer;", m_java_lang_StringBuffer__append__aC__Ljava_lang_StringBuffer),
-    M("deleteCharAt", "(I)Ljava/lang/StringBuffer;", m_java_lang_StringBuffer__deleteCharAt__I__Ljava_lang_StringBuffer),
-    M("charAt", "(I)C", m_java_lang_StringBuffer__charAt__I__C),
-    M("length", "()I", m_java_lang_StringBuffer__length____I),
-    M("setCharAt", "(IC)V", m_java_lang_StringBuffer__setCharAt__IC__V),
-    M("setLength", "(I)V", m_java_lang_StringBuffer__setLength__I__V),
-    M("toString", "()Ljava/lang/String;", m_java_lang_StringBuffer__toString____Ljava_lang_String),
-    M("insert", "(IC)Ljava/lang/StringBuffer;", m_java_lang_StringBuffer__insert__IC__Ljava_lang_StringBuffer),
-    M("insert", "(ILjava/lang/String;)Ljava/lang/StringBuffer;", m_java_lang_StringBuffer__insert__ILjava_lang_String__Ljava_lang_StringBuffer),
-    M("insert", "(ILjava/lang/Object;)Ljava/lang/StringBuffer;", m_java_lang_StringBuffer__insert__ILjava_lang_Object__Ljava_lang_StringBuffer),
-};
-CLASS(CLASS_java_lang_StringBuffer, "java/lang/StringBuffer", &CLASS_java_lang_Object, sizeof(StringBufferObj), T_StringBuffer);
-
-/* ===== boxed / misc java.lang ============================================== */
-static const jmethod T_Integer[] = {
-    M("intValue", "()I", m_java_lang_Integer__intValue____I),
-};
-CLASS(CLASS_java_lang_Integer, "java/lang/Integer", &CLASS_java_lang_Object, sizeof(IntegerObj), T_Integer);
-
-static const jmethod T_Runtime[] = {
-    M("freeMemory", "()J", m_java_lang_Runtime__freeMemory____J),
-    M("totalMemory", "()J", m_java_lang_Runtime__totalMemory____J),
-};
-CLASS(CLASS_java_lang_Runtime, "java/lang/Runtime", &CLASS_java_lang_Object, sizeof(jobject), T_Runtime);
-
-static const jmethod T_Thread[] = {
-    M("start", "()V", m_java_lang_Thread__start____V),
-    M("setPriority", "(I)V", m_java_lang_Thread__setPriority__I__V),
-    M("join", "()V", m_java_lang_Thread__join____V),
-};
-CLASS(CLASS_java_lang_Thread, "java/lang/Thread", &CLASS_java_lang_Object, sizeof(ThreadObj), T_Thread);
-
-static const jmethod T_Random[] = {
-    M("nextInt", "()I", m_java_util_Random__nextInt____I),
-};
-CLASS(CLASS_java_util_Random, "java/util/Random", &CLASS_java_lang_Object, sizeof(RandomObj), T_Random);
-
-static const jmethod T_Vector[] = {
-    M("addElement", "(Ljava/lang/Object;)V", m_java_util_Vector__addElement__Ljava_lang_Object__V),
-    M("elementAt", "(I)Ljava/lang/Object;", m_java_util_Vector__elementAt__I__Ljava_lang_Object),
-    M("size", "()I", m_java_util_Vector__size____I),
-};
-CLASS(CLASS_java_util_Vector, "java/util/Vector", &CLASS_java_lang_Object, sizeof(VectorObj), T_Vector);
-
-/* ===== Throwable hierarchy ================================================= */
-static const jmethod T_Throwable[] = {
-    M("toString", "()Ljava/lang/String;", m_java_lang_Throwable__toString____Ljava_lang_String),
-    M("printStackTrace", "()V", m_java_lang_Throwable__printStackTrace____V),
-};
-CLASS(CLASS_java_lang_Throwable, "java/lang/Throwable", &CLASS_java_lang_Object, sizeof(ThrowableObj), T_Throwable);
-CLASS(CLASS_java_lang_Exception, "java/lang/Exception", &CLASS_java_lang_Throwable, sizeof(ThrowableObj), T_Throwable);
-CLASS0(CLASS_java_lang_RuntimeException, "java/lang/RuntimeException", &CLASS_java_lang_Exception, sizeof(ThrowableObj));
-CLASS0(CLASS_java_lang_IllegalArgumentException, "java/lang/IllegalArgumentException", &CLASS_java_lang_RuntimeException, sizeof(ThrowableObj));
-CLASS0(CLASS_java_lang_ArrayIndexOutOfBoundsException, "java/lang/ArrayIndexOutOfBoundsException", &CLASS_java_lang_RuntimeException, sizeof(ThrowableObj));
-CLASS0(CLASS_java_lang_InterruptedException, "java/lang/InterruptedException", &CLASS_java_lang_Exception, sizeof(ThrowableObj));
-CLASS0(CLASS_java_io_IOException, "java/io/IOException", &CLASS_java_lang_Exception, sizeof(ThrowableObj));
+/* ===== J2ME exceptions (java.lang's and IOException are jvmrecomp's) ====== */
 CLASS0(CLASS_javax_microedition_media_MediaException, "javax/microedition/media/MediaException", &CLASS_java_lang_Exception, sizeof(ThrowableObj));
-CLASS(CLASS_java_lang_Error, "java/lang/Error", &CLASS_java_lang_Throwable, sizeof(ThrowableObj), T_Throwable);
-CLASS0(CLASS_java_lang_OutOfMemoryError, "java/lang/OutOfMemoryError", &CLASS_java_lang_Error, sizeof(ThrowableObj));
-CLASS0(CLASS_java_lang_NumberFormatException, "java/lang/NumberFormatException", &CLASS_java_lang_RuntimeException, sizeof(ThrowableObj));
-CLASS0(CLASS_java_lang_SecurityException, "java/lang/SecurityException", &CLASS_java_lang_RuntimeException, sizeof(ThrowableObj));
 CLASS0(CLASS_javax_microedition_io_ConnectionNotFoundException, "javax/microedition/io/ConnectionNotFoundException", &CLASS_java_io_IOException, sizeof(ThrowableObj));
 
 /* ===== misc stubs (high-level LCDUI / net / util used by Orcs & Elves II) === */
@@ -233,12 +117,6 @@ static const jmethod T_DOS[] = {
     M("close", "()V", m_java_io_DataOutputStream__close____V),
 };
 CLASS(CLASS_java_io_DataOutputStream, "java/io/DataOutputStream", &CLASS_java_lang_Object, sizeof(StreamObj), T_DOS);
-
-static const jmethod T_PrintStream[] = {
-    M("println", "(Ljava/lang/String;)V", m_java_io_PrintStream__println__Ljava_lang_String__V),
-    M("print", "(Ljava/lang/String;)V", m_java_io_PrintStream__print__Ljava_lang_String__V),
-};
-CLASS(CLASS_java_io_PrintStream, "java/io/PrintStream", &CLASS_java_lang_Object, sizeof(jobject), T_PrintStream);
 
 /* ===== lcdui =============================================================== */
 static const jmethod T_Graphics[] = {
@@ -355,7 +233,7 @@ CLASS(CLASS_javax_microedition_rms_RecordStore, "javax/microedition/rms/RecordSt
 static const jmethod T_RecordEnum[] = {
     M("nextRecordId", "()I", m_javax_microedition_rms_RecordEnumeration__nextRecordId____I),
 };
-CLASS(CLASS_javax_microedition_rms_RecordEnumeration, "javax/microedition/rms/RecordEnumeration", &CLASS_java_lang_Object, sizeof(EnumObj), T_RecordEnum);
+CLASS(CLASS_javax_microedition_rms_RecordEnumeration, "javax/microedition/rms/RecordEnumeration", &CLASS_java_lang_Object, sizeof(RecordEnumObj), T_RecordEnum);
 
 /* RMS exception family (siblings throw these; ctors live in exceptions_extra.c). */
 CLASS0(CLASS_javax_microedition_rms_RecordStoreException, "javax/microedition/rms/RecordStoreException", &CLASS_java_lang_Exception, sizeof(ThrowableObj));
@@ -370,30 +248,6 @@ static const jmethod T_MIDlet[] = {
 };
 CLASS(CLASS_javax_microedition_midlet_MIDlet, "javax/microedition/midlet/MIDlet", &CLASS_java_lang_Object, sizeof(MIDletObj), T_MIDlet);
 
-/* ===== array classes ======================================================= */
-#define ARRCLASS(sym, nm, at) \
-    const jclass sym = { nm, &CLASS_java_lang_Object, 0, 0, 0, 0, 0, 0, (at) }
-ARRCLASS(CLASS_array_boolean, "[Z", J_AT_Z);
-ARRCLASS(CLASS_array_byte,    "[B", J_AT_B);
-ARRCLASS(CLASS_array_char,    "[C", J_AT_C);
-ARRCLASS(CLASS_array_short,   "[S", J_AT_S);
-ARRCLASS(CLASS_array_int,     "[I", J_AT_I);
-ARRCLASS(CLASS_array_long,    "[J", J_AT_J);
-ARRCLASS(CLASS_array_float,   "[F", J_AT_F);
-ARRCLASS(CLASS_array_double,  "[D", J_AT_D);
-ARRCLASS(CLASS_array_ref,     "[L", J_AT_REF);
-/* named array classes referenced by the bytecode (checkcast/anewarray/ldc) */
-ARRCLASS(CLASS__u5bI,     "[I",  J_AT_I);
-ARRCLASS(CLASS__u5b_u5bC, "[[C", J_AT_REF);
-ARRCLASS(CLASS__u5bB,     "[B",  J_AT_B);
-ARRCLASS(CLASS__u5bS,     "[S",  J_AT_S);
-ARRCLASS(CLASS__u5b_u5bS, "[[S", J_AT_REF);
-ARRCLASS(CLASS__u5b_u5bI, "[[I", J_AT_REF);
-ARRCLASS(CLASS__u5b_u5b_u5bI, "[[[I", J_AT_REF);
-ARRCLASS(CLASS__u5b_u5bB, "[[B", J_AT_REF);
-ARRCLASS(CLASS__u5bLjava_lang_Object_u3b, "[Ljava/lang/Object;", J_AT_REF);
-ARRCLASS(CLASS__u5bLjava_lang_String_u3b, "[Ljava/lang/String;", J_AT_REF);
-
 /* ===== Nokia UI (DirectGraphics) =========================================== */
 static const jmethod T_DirectGraphics[] = {
     M("drawPixels", "([SZIIIIIIII)V", m_com_nokia_mid_ui_DirectGraphics__drawPixels__aSZIIIIIIII__V),
@@ -401,12 +255,19 @@ static const jmethod T_DirectGraphics[] = {
 CLASS(CLASS_com_nokia_mid_ui_DirectGraphics, "com/nokia/mid/ui/DirectGraphics", &CLASS_java_lang_Object, sizeof(DirectGraphicsObj), T_DirectGraphics);
 CLASS0(CLASS_com_nokia_mid_ui_DirectUtils, "com/nokia/mid/ui/DirectUtils", &CLASS_java_lang_Object, sizeof(jobject));
 
-/* ===== runtime statics ===================================================== */
-jref S_java_lang_System__out__Ljava_io_PrintStream;
+/* ===== runtime statics + host hooks ======================================= */
 jref S_javax_microedition_lcdui_AlertType__ERROR__Ljavax_microedition_lcdui_AlertType;
 
+/* main.c calls this before the game's first class initializes. */
 void runtime_init_statics(void) {
-    S_java_lang_System__out__Ljava_io_PrintStream = j_new(&CLASS_java_io_PrintStream);
+    extern void runtime_idle(int ms);              /* main.c: pump events + sleep */
+    extern void crash_log_message(const char *);   /* crashdump.c */
+    extern jref j2me_resource(const char *), j2me_property(const char *);   /* j2me_lang.c */
+    j_on_idle = runtime_idle;
+    j_on_fatal = crash_log_message;
+    j_on_resource = j2me_resource;
+    j_on_property = j2me_property;
+    j_runtime_init();                              /* System.out/err */
     S_javax_microedition_lcdui_AlertType__ERROR__Ljavax_microedition_lcdui_AlertType =
         j_new(&CLASS_java_lang_Object);
 }

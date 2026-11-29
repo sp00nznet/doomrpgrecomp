@@ -180,16 +180,4 @@ void m_java_io_DataOutputStream__writeUTF__Ljava_lang_String__V(jref this_, jref
     free(u);
 }
 
-/* ---- PrintStream (System.out.println) ------------------------------------- */
-void m_java_io_PrintStream__println__Ljava_lang_String__V(jref this_, jref s) {
-    (void)this_;
-    char *c = j_string_to_cstr(s);
-    printf("%s\n", c);
-    free(c);
-}
-void m_java_io_PrintStream__print__Ljava_lang_String__V(jref this_, jref s) {
-    (void)this_;
-    char *c = j_string_to_cstr(s);
-    printf("%s", c);
-    free(c);
-}
+/* PrintStream (System.out/err) is jvmrecomp's (jlang.c). */

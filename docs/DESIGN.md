@@ -1,5 +1,11 @@
 # doomrpgrecomp — design notes
 
+> **2026-11: the recompiler and core runtime moved to jvmrecomp** (vendored in
+> `third_party/jvmrecomp`). Exceptions are now a per-thread pending slot checked
+> after calls (no setjmp), and base offsets are `J_BASE_<super>`. The notes below
+> describe the original in-repo design.
+
+
 Running design log. Newest decisions at the bottom of each section.
 
 ## The target
