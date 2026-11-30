@@ -9,8 +9,8 @@
 # generated\<exe>\, build\<exe>\obj\ -> build\<exe>.exe, assets in
 # game\extracted\<exe>\. See tools\games.json for the registry.
 #
-# The lifter and the core runtime are jvmrecomp's, vendored in
-# third_party\jvmrecomp (refresh with tools\update_jvmrecomp.py); the J2ME
+# The lifter and the core runtime are jvmrecomp's, the git submodule at
+# third_party\jvmrecomp (fetched below if missing); the J2ME
 # profile is ours: runtime\, tools\j2me_profile.py, tools\runtime_baseline.json.
 #
 # Requires: Visual Studio 2022, Python 3, and SDL2 via vcpkg at $VcpkgRoot.
@@ -36,6 +36,11 @@ if (-not $g) { throw "unknown game '$Game'. Run .\build.ps1 -List to see the reg
 $jar = Join-Path $root $g.jar
 if (-not (Test-Path $jar)) { throw "JAR not found: $jar (bring your own legally-obtained copy)" }
 $exe = $g.exe
+if (-not (Test-Path (Join-Path $root "third_party\jvmrecomp\tools\jrecomp.py"))) {
+    Write-Host "Fetching the jvmrecomp submodule ..."
+    git -C $root submodule update --init
+    if ($LASTEXITCODE -ne 0) { throw "git submodule update --init failed (clone with --recursive)" }
+}
 $screen = "$($g.screenW)x$($g.screenH)"
 if ($Scale -le 0) { $Scale = if ($g.screenW -le 160) { 5 } else { 2 } }
 

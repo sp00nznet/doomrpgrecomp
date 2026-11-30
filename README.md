@@ -175,7 +175,10 @@ Requires **Visual Studio 2022**, **Python 3**, and **SDL2 + Dear ImGui** via
 [vcpkg](https://github.com/microsoft/vcpkg) (`vcpkg install sdl2 imgui`).
 
 ```powershell
-# 0. Bring your own legally-obtained JAR(s) into game\ (the paths in
+# 0. Clone with the jvmrecomp submodule (third_party\jvmrecomp):
+#      git clone --recursive https://github.com/sp00nznet/doomrpgrecomp
+#    (an existing clone: git submodule update --init)
+#    Then bring your own legally-obtained JAR(s) into game\ (the paths in
 #    tools\games.json). Doom RPG is the default; others are -Game keys.
 copy path\to\DoomRPG.jar game\
 
@@ -194,9 +197,10 @@ recompiler into `generated\<game>\`, generates the save-state registry, compiles
 the generated C + the runtime with MSVC, and links a standalone `build\<game>.exe`.
 
 The recompiler and the core Java runtime (object model, exceptions, strings,
-java.lang) are [jvmrecomp](https://github.com/sp00nznet/jvmrecomp)'s, vendored at
-a pinned commit in `third_party\jvmrecomp` (`PIN` names it; refresh with
-`python tools\update_jvmrecomp.py <jvmrecomp checkout>`). This repository keeps
+java.lang) are [jvmrecomp](https://github.com/sp00nznet/jvmrecomp)'s, a git
+submodule at `third_party\jvmrecomp` (clone with `--recursive`, or run
+`git submodule update --init`; `build.ps1` does the latter if it's missing).
+This repository keeps
 the J2ME profile: `runtime\` (lcdui, media, rms, java.io, the SDL host, the dev
 menu), `tools\j2me_profile.py` (the per-game entry shim) and
 `tools\runtime_baseline.json` (the union of every game's runtime references, so

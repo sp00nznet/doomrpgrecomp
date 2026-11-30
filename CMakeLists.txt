@@ -8,7 +8,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 #   cmake -B build -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake
 find_package(SDL2 CONFIG QUIET)
 
-# Hand-written J2ME profile, and jvmrecomp's core runtime (vendored).
+# Hand-written J2ME profile, and jvmrecomp's core runtime (the submodule).
 file(GLOB_RECURSE RUNTIME_SOURCES CONFIGURE_DEPENDS runtime/src/*.c)
 file(GLOB JVM_SOURCES CONFIGURE_DEPENDS third_party/jvmrecomp/runtime/src/*.c)
 
